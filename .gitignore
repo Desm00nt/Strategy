@@ -1,0 +1,16 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Build output
+/build/
+*.exe
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Editor / local
+*.swp
+*.swo
+workspace.code-workspace

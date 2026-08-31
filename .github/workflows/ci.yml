@@ -1,0 +1,124 @@
+name: Build & Test
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+# Allow tag pushes to create GitHub Releases.
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: '4.3-stable'
+  GODOT_BIN: bin/Godot_v4.3-stable_linux.x86_64
+
+jobs:
+  test:
+    name: Tests (Godot 4.3 headless)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot binary
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: bin
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64
+
+      - name: Download Godot
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p bin
+          curl -L -sS -o bin/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip"
+          cd bin && unzip -o godot.zip && chmod +x Godot_v4.3-stable_linux.x86_64
+
+      - name: Import project resources
+        run: ${GODOT_BIN} --headless --import 2>&1 | tail -30
+
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          ${GODOT_BIN} --headless --path . res://tests/TestRunner.tscn 2>&1 | tee test_output.txt
+
+      - name: Upload test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output
+          path: test_output.txt
+          retention-days: 14
+
+  build-windows:
+    name: Build Windows .exe
+    runs-on: ubuntu-22.04
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot binary
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: bin
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64
+
+      - name: Download Godot
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p bin
+          curl -L -sS -o bin/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip"
+          cd bin && unzip -o godot.zip && chmod +x Godot_v4.3-stable_linux.x86_64
+
+      - name: Cache export templates
+        id: cache-tpl
+        uses: actions/cache@v4
+        with:
+          path: templates_installed
+          key: godot-${{ env.GODOT_VERSION }}-export-templates
+
+      - name: Download export templates
+        if: steps.cache-tpl.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p templates_installed
+          curl -L -sS -o templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz"
+          unzip -q templates.tpz -d /tmp/tpl
+          cp /tmp/tpl/templates/* templates_installed/
+
+      - name: Install export templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          cp templates_installed/* ~/.local/share/godot/export_templates/4.3.stable/
+
+      - name: Import project resources
+        run: ${GODOT_BIN} --headless --import 2>&1 | tail -30
+
+      - name: Export Windows .exe
+        run: |
+          mkdir -p build
+          set -o pipefail
+          ${GODOT_BIN} --headless --path . --export-release "Windows Desktop" 2>&1 | tee export.log
+          test -f build/IronFrontier.exe
+          ls -la build/
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IronFrontier-windows-exe
+          path: build/IronFrontier.exe
+          retention-days: 30
+
+      - name: Create GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/IronFrontier.exe
+          name: Release ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
